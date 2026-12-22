@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CapeTalk Radio</title>
+<meta name="description" content="A one-button player for CapeTalk 567 AM.">
+<meta name="theme-color" content="#10233f">
+<!-- Deliberately NOT a standalone web app: iPhones can cut the sound of those
+     when the screen locks. Opening in Safari keeps the radio playing. -->
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html { background: #10233f; }
+  body {
+    min-height: 100vh; min-height: 100svh;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
+    gap: 16px;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: #10233f; color: #fff; text-align: center;
+  }
+  h1 { font-size: 44px; line-height: 1.1; }
+  .sub { font-size: 22px; color: #c9d6ea; margin-top: 6px; }
+  button {
+    width: min(76vw, 52vh, 340px); aspect-ratio: 1; flex: none;
+    border: 0; border-radius: 50%; background: #ffc83d; color: #10233f;
+    font-family: inherit; font-size: 44px; font-weight: 700; line-height: 1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  button:active { transform: scale(.97); }
+  button:focus-visible { outline: 6px solid #fff; outline-offset: 6px; }
+  button.on { background: #fff; }
+  svg { width: 38%; height: 38%; fill: currentColor; }
+  #status { font-size: 26px; font-weight: 600; min-height: 2.6em; line-height: 1.3; max-width: 340px; }
+  footer { font-size: 14px; color: #a9b9d1; }
+</style>
+</head>
+<body>
+  <header><h1>CapeTalk</h1><p class="sub">567 AM</p></header>
+  <button id="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="shape"/></svg><span id="label">Play</span></button>
+  <p id="status" role="status">Tap the button to listen</p>
+  <footer>A family-made player, not the official CapeTalk app</footer>
+  <audio id="audio" preload="none" playsinline></audio>
+
+<script>
+// THE STATION'S STREAM. If the radio ever stops working for good, change these.
+// They are tried in order, moving on when one fails.
+const STREAMS = [
+  "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPE_TALKAAC.aac",
+  "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPE_TALK.mp3"
+];
+const STUCK_MS = 15000;      // no sound for this long = reconnect
+
+const $ = id => document.getElementById(id);
+const audio = $("audio");
+const PLAY = "M7 4v16l14-8z", STOP = "M5 5h14v14H5z";
+let wanted = false;          // does she want the radio on?
+let which = 0, fails = 0, retryTimer = 0, loading = false;
+let lastTime = 0, lastMove = 0;
+
+function show(text) {
+  $("btn").classList.toggle("on", wanted);
+  $("shape").setAttribute("d", wanted ? STOP : PLAY);
+  $("label").textContent = wanted ? "Stop" : "Play";
+  if ($("status").textContent !== text) $("status").textContent = text;
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = wanted ? "playing" : "paused";
+}
+
+function connect() {
+  clearTimeout(retryTimer); retryTimer = 0;
+  loading = true; lastTime = 0; lastMove = Date.now();
+  const url = STREAMS[which];
+  // Unique address each time, so she always hears live radio, not an old buffer.
+  audio.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now();
+  audio.play().catch(e => {
+    if (e.name === "NotAllowedError") stop("Tap the button to listen");
+    // Other failures arrive through the "error" event.
+  });
+}
+
+function start() {
+  if (wanted && !audio.paused) return;
+  wanted = true; fails = 0;
+  show("Connecting…");
+  connect();
+}
+
+function stop(text) {
+  wanted = false; loading = false;
+  clearTimeout(retryTimer); retryTimer = 0;
+  audio.pause();             // keep the source, so car and lock-screen Play still work
+  show(text || "Stopped. Tap to listen");
+}
+
+function reconnect() {
+  if (!wanted || retryTimer) return;
+  loading = true; fails++;
+  which = (which + 1) % STREAMS.length;
+  show(!navigator.onLine ? "No internet. Waiting for signal…"
+    : fails >= 6 ? "Can't reach the station. Still trying…" : "Reconnecting…");
+  retryTimer = setTimeout(connect, Math.min(1000 * fails, 10000));
+}
+
+$("btn").addEventListener("click", () => wanted ? stop() : start());
+
+audio.addEventListener("playing", () => {
+  // Also covers the iPhone resuming by itself after a phone call.
+  wanted = true; loading = false; lastMove = Date.now();
+  show("Playing live");
+});
+audio.addEventListener("timeupdate", () => {
+  if (audio.currentTime !== lastTime) { lastTime = audio.currentTime; lastMove = Date.now(); fails = 0; }
+});
+audio.addEventListener("waiting", () => { if (wanted) show("Connecting…"); });
+audio.addEventListener("error", reconnect);
+audio.addEventListener("ended", reconnect);
+audio.addEventListener("pause", () => {
+  // Paused from outside: a call, or Bluetooth dropping when she leaves the car.
+  // Stay quiet, rather than bursting out of the phone's speaker.
+  if (wanted && !loading && !audio.ended && !audio.error) stop();
+});
+setInterval(() => {
+  if (wanted && !retryTimer && Date.now() - lastMove > STUCK_MS) reconnect();
+}, 3000);
+window.addEventListener("online", () => { if (wanted && retryTimer) connect(); });
+
+// Lock screen, steering wheel and car buttons
+if ("mediaSession" in navigator) {
+  if (window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({
+    title: "CapeTalk", artist: "567 AM · Live",
+    artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }]
+  });
+  for (const [name, fn] of [["play", start], ["pause", () => stop()], ["stop", () => stop()]])
+    try { navigator.mediaSession.setActionHandler(name, fn); } catch {}
+}
+show("Tap the button to listen");
+</script>
+</body>
+</html>
