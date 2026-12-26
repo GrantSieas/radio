@@ -2,7 +2,7 @@
   "name": "CapeTalk Radio",
   "short_name": "CapeTalk",
   "start_url": "./",
-  "display": "browser",
+  "display": "standalone",
   "background_color": "#10233f",
   "theme_color": "#10233f",
   "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
