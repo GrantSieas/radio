@@ -1,6 +1,6 @@
-# CapeTalk one-button radio
+# Two-station radio
 
-A single web page that plays the CapeTalk 567 AM internet stream. Unofficial, for family use.
+A single web page that plays the CapeTalk 567 AM and Magic 828 AM internet streams. Unofficial, for family use.
 
 ## Put it online (free)
 Go to **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`, and save.
@@ -12,5 +12,5 @@ After a minute or two it is live at https://grantsieas.github.io/radio/
 3. If there is an **Open as Web App** switch, turn it **off**. This helps the radio keep playing when the screen locks.
 4. Tap **Add**.
 
-## If the station changes its stream
-Edit the `STREAMS` list in `index.html`.
+## If a station changes its stream
+Edit the `STATIONS` list in `index.html`.

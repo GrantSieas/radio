@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>CapeTalk Radio</title>
-<meta name="description" content="A one-button player for CapeTalk 567 AM.">
+<meta name="description" content="A simple player for CapeTalk 567 AM and Magic 828 AM.">
 <meta name="theme-color" content="#10233f">
 <!-- Deliberately NOT a standalone web app: iPhones can cut the sound of those
      when the screen locks. Opening in Safari keeps the radio playing. -->
@@ -24,34 +24,62 @@
   }
   h1 { font-size: 44px; line-height: 1.1; }
   .sub { font-size: 22px; color: #c9d6ea; margin-top: 6px; }
-  button {
-    width: min(76vw, 52vh, 340px); aspect-ratio: 1; flex: none;
-    border: 0; border-radius: 50%; background: #ffc83d; color: #10233f;
+  #btn {
+    width: min(70vw, 42vh, 310px); aspect-ratio: 1; flex: none;
+    border: 0; border-radius: 50%; background: var(--accent); color: #10233f;
     font-family: inherit; font-size: 44px; font-weight: 700; line-height: 1;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
     cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
-  button:active { transform: scale(.97); }
+  #btn:active { transform: scale(.97); }
   button:focus-visible { outline: 6px solid #fff; outline-offset: 6px; }
-  button.on { background: #fff; }
+  #btn.on { background: #fff; }
+  body { --accent: #ffc83d; }
+  body.second { --accent: #ff9a7a; }
+  #switch {
+    position: relative; display: flex; flex: none; width: 100%; max-width: 360px; height: 68px;
+    padding: 6px; border-radius: 34px; background: #0a1729; border: 2px solid #5d7599;
+  }
+  #switch::before {          /* the sliding part */
+    content: ""; position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc(50% - 6px);
+    border-radius: 28px; background: var(--accent); transition: transform .2s;
+  }
+  body.second #switch::before { transform: translateX(100%); }
+  #switch button {
+    position: relative; flex: 1; border: 0; border-radius: 28px; background: none; color: #fff;
+    font-family: inherit; font-size: 21px; font-weight: 700; cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  #switch button[aria-pressed="true"] { color: #10233f; }
+  @media (prefers-reduced-motion: reduce) { #switch::before { transition: none; } }
   svg { width: 38%; height: 38%; fill: currentColor; }
-  #status { font-size: 26px; font-weight: 600; min-height: 2.6em; line-height: 1.3; max-width: 340px; }
+  #status { font-size: 26px; font-weight: 600; min-height: 1.3em; line-height: 1.3; max-width: 340px; }
   footer { font-size: 14px; color: #a9b9d1; }
 </style>
 </head>
 <body>
-  <header><h1>CapeTalk</h1><p class="sub">567 AM</p></header>
+  <header><h1 id="name">CapeTalk</h1><p class="sub" id="freq">567 AM</p></header>
   <button id="btn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="shape"/></svg><span id="label">Play</span></button>
+  <div id="switch" role="group" aria-label="Choose a station">
+    <button type="button" aria-pressed="true">CapeTalk</button>
+    <button type="button" aria-pressed="false">Magic 828</button>
+  </div>
   <p id="status" role="status">Tap the button to listen</p>
-  <footer>A family-made player, not the official CapeTalk app</footer>
+  <footer>A family-made player, not an official station app</footer>
   <audio id="audio" preload="none" playsinline></audio>
 
 <script>
-// THE STATION'S STREAM. If the radio ever stops working for good, change these.
-// They are tried in order, moving on when one fails.
-const STREAMS = [
-  "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPE_TALKAAC.aac",
-  "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPE_TALK.mp3"
+// THE STATIONS. If one ever stops working for good, change its streams here.
+// Streams are tried in order, moving on when one fails.
+const STATIONS = [
+  { name: "CapeTalk", freq: "567 AM", streams: [
+    "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPE_TALKAAC.aac",
+    "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPE_TALK.mp3"
+  ] },
+  { name: "Magic", freq: "828 AM", streams: [
+    "https://streaming.fabrik.fm/magic828/echocast/audio/low/index.m3u8",
+    "https://streaming.fabrik.fm/magic828/echocast/audio/high/index.m3u8"
+  ] }
 ];
 const STUCK_MS = 15000;      // no sound for this long = reconnect
 
@@ -59,6 +87,7 @@ const $ = id => document.getElementById(id);
 const audio = $("audio");
 const PLAY = "M7 4v16l14-8z", STOP = "M5 5h14v14H5z";
 let wanted = false;          // does she want the radio on?
+let station = 0;             // which station is chosen
 let which = 0, fails = 0, retryTimer = 0, loading = false;
 let lastTime = 0, lastMove = 0;
 
@@ -73,7 +102,7 @@ function show(text) {
 function connect() {
   clearTimeout(retryTimer); retryTimer = 0;
   loading = true; lastTime = 0; lastMove = Date.now();
-  const url = STREAMS[which];
+  const url = STATIONS[station].streams[which];
   // Unique address each time, so she always hears live radio, not an old buffer.
   audio.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now();
   audio.play().catch(e => {
@@ -99,12 +128,32 @@ function stop(text) {
 function reconnect() {
   if (!wanted || retryTimer) return;
   loading = true; fails++;
-  which = (which + 1) % STREAMS.length;
+  which = (which + 1) % STATIONS[station].streams.length;
   show(!navigator.onLine ? "No internet. Waiting for signal…"
     : fails >= 6 ? "Can't reach the station. Still trying…" : "Reconnecting…");
   retryTimer = setTimeout(connect, Math.min(1000 * fails, 10000));
 }
 
+function choose(i) {
+  const changed = i !== station;
+  station = i;
+  const s = STATIONS[i];
+  $("name").textContent = s.name;
+  $("freq").textContent = s.freq;
+  document.body.classList.toggle("second", i === 1);
+  $("switch").querySelectorAll("button").forEach((b, n) => b.setAttribute("aria-pressed", n === i));
+  if ("mediaSession" in navigator && window.MediaMetadata)
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: s.name, artist: s.freq + " · Live",
+      artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }]
+    });
+  try { localStorage.setItem("station", i); } catch {}
+  if (!changed) return;
+  which = 0; fails = 0;
+  if (wanted) { show("Connecting…"); connect(); }   // already listening: change over at once
+}
+
+$("switch").querySelectorAll("button").forEach((b, i) => b.addEventListener("click", () => choose(i)));
 $("btn").addEventListener("click", () => wanted ? stop() : start());
 
 audio.addEventListener("playing", () => {
@@ -130,13 +179,12 @@ window.addEventListener("online", () => { if (wanted && retryTimer) connect(); }
 
 // Lock screen, steering wheel and car buttons
 if ("mediaSession" in navigator) {
-  if (window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({
-    title: "CapeTalk", artist: "567 AM · Live",
-    artwork: [{ src: "icon-512.png", sizes: "512x512", type: "image/png" }]
-  });
   for (const [name, fn] of [["play", start], ["pause", () => stop()], ["stop", () => stop()]])
     try { navigator.mediaSession.setActionHandler(name, fn); } catch {}
 }
+let saved = 0;               // open on the station she used last
+try { saved = localStorage.getItem("station") === "1" ? 1 : 0; } catch {}
+choose(saved);
 show("Tap the button to listen");
 </script>
 </body>
